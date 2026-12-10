@@ -1,0 +1,55 @@
+name: Build Static SmashPC.exe (Windows)
+
+on:
+  push:
+    branches: [ "**" ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install static Raylib via preinstalled vcpkg
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install raylib:x64-windows-static
+
+      - name: Generate CMakeLists.txt if missing
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "CMakeLists.txt")) {
+            @"
+          cmake_minimum_required(VERSION 3.20)
+          project(SmashPC CXX)
+          set(CMAKE_CXX_STANDARD 17)
+          set(CMAKE_CXX_STANDARD_REQUIRED ON)
+          find_package(raylib CONFIG REQUIRED)
+          add_executable(SmashPC WIN32 main.cpp)
+          target_link_libraries(SmashPC PRIVATE raylib)
+          if(MSVC)
+            set_property(TARGET SmashPC PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
+            target_link_options(SmashPC PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
+          endif()
+          "@ | Set-Content -Path "CMakeLists.txt" -Encoding UTF8
+          }
+
+      - name: Configure and build static SmashPC.exe
+        shell: pwsh
+        run: |
+          cmake -B build -G "Visual Studio 17 2022" -A x64 `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows-static
+          cmake --build build --config Release --parallel
+          Copy-Item "build/Release/SmashPC.exe" "SmashPC.exe" -Force
+
+      - name: Upload SmashPC.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SmashPC-Windows-x64
+          path: SmashPC.exe
+          if-no-files-found: error
