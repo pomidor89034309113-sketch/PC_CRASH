@@ -29,15 +29,27 @@ jobs:
       - name: Compile static SmashPC.exe with g++
         shell: pwsh
         run: |
+          $candidateDirs = @(
+            "C:\mingw64\bin",
+            "C:\Strawberry\c\bin",
+            "C:\msys64\mingw64\bin",
+            "C:\msys64\ucrt64\bin",
+            "C:\ProgramData\mingw64\mingw64\bin"
+          )
+          foreach ($dir in $candidateDirs) {
+            if (Test-Path (Join-Path $dir "g++.exe")) {
+              $env:PATH = "$dir;$env:PATH"
+              break
+            }
+          }
+
+          if (-not (Get-Command g++ -ErrorAction SilentlyContinue)) {
+            throw "g++ not found on runner."
+          }
+
           $rayDir = Get-ChildItem -Path "raylib_sdk" -Directory | Select-Object -First 1
           $incDir = Join-Path $rayDir.FullName "include"
           $libDir = Join-Path $rayDir.FullName "lib"
-
-          # Добавляем стандартный MinGW в PATH, если g++ не найден сразу
-          $mingwBin = "C:\mingw64\bin"
-          if ((Test-Path $mingwBin) -and (-not (Get-Command g++ -ErrorAction SilentlyContinue))) {
-            $env:PATH = "$mingwBin;$env:PATH"
-          }
 
           g++ -std=c++17 -O2 -mwindows `
             -I"$incDir" `
