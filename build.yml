@@ -14,46 +14,40 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Raylib and Ninja via vcpkg
-        uses: lukka/run-vcpkg@v11
-        with:
-          vcpkgGitCommitId: master
-          packages: raylib:x64-windows-static
-          triplet: x64-windows-static
-
-      - name: Configure and build static SmashPC.exe with CMake
+      - name: Download Raylib MinGW x64 release
         shell: pwsh
         run: |
-          cmake -B build -G Ninja `
-            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
-            -DVCPKG_TARGET_TRIPLET=x64-windows-static `
-            -DCMAKE_BUILD_TYPE=Release
+          $latestUrl = "https://api.github.com/repos/raysan5/raylib/releases/latest"
+          $rel = Invoke-RestMethod -Uri $latestUrl -Headers @{ "User-Agent" = "GitHub-Actions" }
+          $asset = $rel.assets | Where-Object { $_.name -like "*mingw-w64*.zip" } | Select-Object -First 1
+          if (-not $asset) {
+            throw "Raylib mingw-w64 zip not found in latest release."
+          }
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "raylib.zip"
+          Expand-Archive -Path "raylib.zip" -DestinationPath "raylib_sdk" -Force
 
-          # Если CMakeLists.txt отсутствует в репозитории, создаём временный с жёсткой статической линковкой
-          if (-not (Test-Path "CMakeLists.txt")) {
-            @"
-          cmake_minimum_required(VERSION 3.20)
-          project(SmashPC CXX)
-          set(CMAKE_CXX_STANDARD 17)
-          set(CMAKE_CXX_STANDARD_REQUIRED ON)
-          find_package(raylib CONFIG REQUIRED)
-          add_executable(SmashPC WIN32 main.cpp)
-          target_link_libraries(SmashPC PRIVATE raylib)
-          if(MSVC)
-            set_property(TARGET SmashPC PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
-            target_link_options(SmashPC PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
-          endif()
-          "@ | Set-Content -Path "build/CMakeLists.txt" -Encoding UTF8
+      - name: Compile static SmashPC.exe with g++
+        shell: pwsh
+        run: |
+          $rayDir = Get-ChildItem -Path "raylib_sdk" -Directory | Select-Object -First 1
+          $incDir = Join-Path $rayDir.FullName "include"
+          $libDir = Join-Path $rayDir.FullName "lib"
 
-            cmake -S build -B build/out -G Ninja `
-              -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
-              -DVCPKG_TARGET_TRIPLET=x64-windows-static `
-              -DCMAKE_BUILD_TYPE=Release
-            cmake --build build/out --config Release --parallel
-            Copy-Item "build/out/SmashPC.exe" "SmashPC.exe" -Force
-          } else {
-            cmake --build build --config Release --parallel
-            Get-ChildItem -Path build -Filter "SmashPC.exe" -Recurse | Select-Object -First 1 | Copy-Item -Destination "SmashPC.exe" -Force
+          # Добавляем стандартный MinGW в PATH, если g++ не найден сразу
+          $mingwBin = "C:\mingw64\bin"
+          if ((Test-Path $mingwBin) -and (-not (Get-Command g++ -ErrorAction SilentlyContinue))) {
+            $env:PATH = "$mingwBin;$env:PATH"
+          }
+
+          g++ -std=c++17 -O2 -mwindows `
+            -I"$incDir" `
+            main.cpp `
+            -L"$libDir" -lraylib -lopengl32 -lgdi32 -lwinmm `
+            -static -static-libgcc -static-libstdc++ `
+            -o SmashPC.exe
+
+          if (-not (Test-Path "SmashPC.exe")) {
+            throw "SmashPC.exe was not produced."
           }
 
       - name: Upload SmashPC.exe artifact
