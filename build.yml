@@ -1,0 +1,64 @@
+name: Build Static SmashPC.exe (Windows)
+
+on:
+  push:
+    branches: [ "**" ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Raylib and Ninja via vcpkg
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgGitCommitId: master
+          packages: raylib:x64-windows-static
+          triplet: x64-windows-static
+
+      - name: Configure and build static SmashPC.exe with CMake
+        shell: pwsh
+        run: |
+          cmake -B build -G Ninja `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows-static `
+            -DCMAKE_BUILD_TYPE=Release
+
+          # Если CMakeLists.txt отсутствует в репозитории, создаём временный с жёсткой статической линковкой
+          if (-not (Test-Path "CMakeLists.txt")) {
+            @"
+          cmake_minimum_required(VERSION 3.20)
+          project(SmashPC CXX)
+          set(CMAKE_CXX_STANDARD 17)
+          set(CMAKE_CXX_STANDARD_REQUIRED ON)
+          find_package(raylib CONFIG REQUIRED)
+          add_executable(SmashPC WIN32 main.cpp)
+          target_link_libraries(SmashPC PRIVATE raylib)
+          if(MSVC)
+            set_property(TARGET SmashPC PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
+            target_link_options(SmashPC PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
+          endif()
+          "@ | Set-Content -Path "build/CMakeLists.txt" -Encoding UTF8
+
+            cmake -S build -B build/out -G Ninja `
+              -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+              -DVCPKG_TARGET_TRIPLET=x64-windows-static `
+              -DCMAKE_BUILD_TYPE=Release
+            cmake --build build/out --config Release --parallel
+            Copy-Item "build/out/SmashPC.exe" "SmashPC.exe" -Force
+          } else {
+            cmake --build build --config Release --parallel
+            Get-ChildItem -Path build -Filter "SmashPC.exe" -Recurse | Select-Object -First 1 | Copy-Item -Destination "SmashPC.exe" -Force
+          }
+
+      - name: Upload SmashPC.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SmashPC-Windows-x64
+          path: SmashPC.exe
+          if-no-files-found: error
